@@ -1,0 +1,218 @@
+<!DOCTYPE html>
+<html>
+<head>
+<meta charset="utf-8"/>
+<title>Voice Travel Booking</title>
+
+<style>
+body{
+  margin:0;
+  background:#020b1a;
+  font-family:Arial, sans-serif;
+  color:#eaf4ff;
+}
+.container{
+  max-width:900px;
+  margin:40px auto;
+  background:#031a33;
+  padding:20px;
+  border-radius:12px;
+  box-shadow:0 0 25px #00aaff;
+}
+h1{text-align:center;color:#6ecbff;}
+.note{text-align:center;color:#9ecfff;margin-bottom:15px;}
+#log{
+  height:420px;
+  background:#001428;
+  border:1px solid #00aaff;
+  padding:12px;
+  overflow-y:auto;
+  white-space:pre-wrap;
+}
+button{
+  padding:10px 18px;
+  font-size:15px;
+  border:none;
+  border-radius:6px;
+  margin:10px 6px 0 0;
+  cursor:pointer;
+}
+#startBtn{background:#00aaff;color:#001;}
+#stopBtn{background:#ff5555;color:#fff;}
+</style>
+</head>
+
+<body>
+<div class="container">
+<h1>Voice Travel Booking</h1>
+<p class="note">Click Start → allow microphone → say <b>start</b></p>
+
+<div id="log"></div>
+
+<button id="startBtn">Start Voice Booking</button>
+<button id="stopBtn">Stop Recognition</button>
+</div>
+
+<script src="https://cdnjs.cloudflare.com/ajax/libs/jspdf/2.5.1/jspdf.umd.min.js"></script>
+
+<script>
+/* ---------------- LOG ---------------- */
+const logBox=document.getElementById("log");
+function ts(){
+  return "["+new Date().toLocaleTimeString([], {hour:'2-digit',minute:'2-digit'})+"]";
+}
+function a(t){logBox.textContent+=`\n${ts()} Assistant: ${t}`;logBox.scrollTop=logBox.scrollHeight;}
+function u(t){logBox.textContent+=`\n${ts()} You: ${t}`;logBox.scrollTop=logBox.scrollHeight;}
+function clearLog(){logBox.textContent="";}
+
+/* ---------------- SPEECH ---------------- */
+const synth=speechSynthesis;
+function speak(text){
+  return new Promise(res=>{
+    const s=new SpeechSynthesisUtterance(text);
+    s.lang="en-IN";
+    s.onend=res;
+    synth.speak(s);
+  });
+}
+
+/* ---------------- RECOGNITION ---------------- */
+const SR=window.SpeechRecognition||window.webkitSpeechRecognition;
+const rec=new SR();
+rec.lang="en-IN";
+rec.interimResults=false;
+rec.continuous=false;
+
+function listen(){
+  return new Promise(resolve=>{
+    try{rec.stop();}catch{}
+    rec.onresult=e=>{
+      const t=e.results[0][0].transcript.trim();
+      u(t);
+      resolve(t.toLowerCase());
+    };
+    rec.onerror=()=>{
+      a("Please repeat.");
+      speak("Please repeat");
+      setTimeout(()=>listen().then(resolve),400);
+    };
+    setTimeout(()=>rec.start(),200);
+  });
+}
+
+async function askWithSpeak(q){
+  a(q);
+  await speak(q);
+  return await listen();
+}
+
+/* ---------------- HELPERS ---------------- */
+function num(txt){
+  const m=txt.match(/\d+/); if(m) return parseInt(m[0]);
+  const map={one:1,two:2,three:3,four:4,five:5};
+  for(let k in map) if(txt.includes(k)) return map[k];
+  return NaN;
+}
+function cap(s){return s? s[0].toUpperCase()+s.slice(1):"";}
+function id(){return "TRV"+Date.now().toString().slice(-6);}
+
+/* ---------------- OPTIONS ---------------- */
+function options(){
+  return [
+    {id:1,label:"Morning 08:00",fare:8000+Math.floor(Math.random()*3000)},
+    {id:2,label:"Afternoon 13:30",fare:9000+Math.floor(Math.random()*3000)},
+    {id:3,label:"Evening 19:00",fare:10000+Math.floor(Math.random()*3000)}
+  ];
+}
+
+/* ---------------- PDF ---------------- */
+function pdf(state){
+  const {jsPDF}=window.jspdf;
+  const d=new jsPDF({unit:'pt',format:'A4'});
+  let y=60;
+
+  d.setFontSize(18);
+  d.text("TRAVEL BOOKING TICKET",40,y); y+=25;
+  d.setFontSize(11);
+
+  d.text("Booking ID: "+state.id,40,y); y+=15;
+  d.text("Transport: "+cap(state.transport),40,y); y+=15;
+  d.text("From: "+cap(state.from)+"  To: "+cap(state.to),40,y); y+=15;
+  d.text("Date: "+state.date,40,y); y+=15;
+  d.text("Time: "+state.option.label,40,y); y+=20;
+
+  d.text("Passengers:",40,y); y+=15;
+  state.passengers.forEach((p,i)=>{
+    d.text(`${i+1}. ${p.name} | Age ${p.age} | ${p.gender}`,55,y);
+    y+=14;
+  });
+
+  y+=10;
+  d.text("Total Fare: ₹"+state.total,40,y);
+  d.save("ticket_"+state.id+".pdf");
+}
+
+/* ---------------- MAIN FLOW ---------------- */
+async function flow(){
+clearLog();
+a("Starting booking");
+
+const state={passengers:[]};
+
+state.transport=await askWithSpeak("Do you want to book a Flight, train or bus?");
+state.from=await askWithSpeak("From which city do you want to travel ?");
+state.to=await askWithSpeak("Tell me your Destination city?");
+state.date=await askWithSpeak("Tell me your Travel date? Say day and month.");
+state.date=await askWithSpeak("I will give you 3 options.");
+const opts=options();
+for(const o of opts){
+  a(`Option ${o.id}: ${o.label}, fare rupees ${o.fare}`);
+  await speak(`Option ${o.id}. ${o.label}. Fare rupees ${o.fare}`);
+}
+
+const c=num(await askWithSpeak("Choose option one, two or three"))||1;
+state.option=opts.find(o=>o.id===c);
+
+const pc=num(await askWithSpeak("How many passengers?"))||1;
+
+for(let i=1;i<=pc;i++){
+  const name=await askWithSpeak(`Passenger ${i} name`);
+  const age=num(await askWithSpeak(`Passenger ${i} age`))||0;
+  const g=await askWithSpeak(`Passenger ${i} gender`);
+  let gender="Other";
+  if(g.includes("mail","male")) gender="Male";
+  if(g.includes("female")) gender="Female";
+  state.passengers.push({name,age,gender});
+}
+
+state.total=state.option.fare*state.passengers.length;
+state.id=id();
+
+a(`Total amount rupees ${state.total}`);
+await speak("Say confirm to book");
+
+if((await listen()).includes("confirm")){
+  await speak("Booking confirmed. Downloading ticket.");
+  pdf(state);
+  a("Ticket downloaded");
+}else{
+  a("Booking cancelled");
+}
+}
+
+/* ---------------- BUTTONS ---------------- */
+startBtn.onclick=async()=>{
+  a("Say start to begin");
+  await speak("Say start to begin");
+  rec.onresult=e=>{
+    u(e.results[0][0].transcript);
+    if(e.results[0][0].transcript.toLowerCase().includes("start")) flow();
+  };
+  rec.start();
+};
+stopBtn.onclick=()=>{rec.stop();a("Recognition stopped");};
+
+a("Ready.");
+</script>
+</body>
+</html>
